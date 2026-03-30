@@ -792,12 +792,10 @@ public class BlockedNumberProviderTest extends AndroidTestCase {
     }
 
     public void testCanCurrentUserBlockUsers_MainUser() {
-        if (android.multiuser.Flags.allowMainUserToAccessBlockedNumberProvider()) {
-            int mainUserId = 12;
-            doReturn(mainUserId).when(mMockContext).getUserId();
-            doReturn(true).when(mMockUserManager).isMainUser();
-            assertTrue(BlockedNumberContract.canCurrentUserBlockNumbers(mMockContext));
-        }
+        int mainUserId = 12;
+        doReturn(mainUserId).when(mMockContext).getUserId();
+        doReturn(true).when(mMockUserManager).isMainUser();
+        assertTrue(BlockedNumberContract.canCurrentUserBlockNumbers(mMockContext));
     }
 
     private void assertIsBlocked(boolean expected, String phoneNumber) {
