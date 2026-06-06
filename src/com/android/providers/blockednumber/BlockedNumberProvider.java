@@ -416,7 +416,12 @@ public class BlockedNumberProvider extends ContentProvider {
             return false;
         }
         try {
-            return tm.isEmergencyNumber(phoneNumber) || tm.isEmergencyNumber(e164Number);
+            if (com.android.providers.blockednumber.flags.Flags.ignoreInvalidEmergencyNumbers()) {
+                return tm.isEmergencyNumber(phoneNumber)
+                    || (!TextUtils.isEmpty(e164Number) && tm.isEmergencyNumber(e164Number));
+            } else {
+                return tm.isEmergencyNumber(phoneNumber) || tm.isEmergencyNumber(e164Number);
+            }
         } catch (UnsupportedOperationException | IllegalStateException e) {
             return false;
         }
@@ -464,16 +469,9 @@ public class BlockedNumberProvider extends ContentProvider {
     private boolean canCurrentUserBlockUsers() {
         int currentUserId = getContext().getUserId();
 
-        if (!android.multiuser.Flags.allowMainUserToAccessBlockedNumberProvider()) {
-            UserManager userManager = getContext().getSystemService(UserManager.class);
-            // Allow USER_SYSTEM and managed profile to block users
-            return (currentUserId == UserHandle.USER_SYSTEM ||
-                (userManager != null && userManager.isManagedProfile(currentUserId)));
-        } else {
-            // Allow SYSTEM user and users with messaging support to block users
-            return (currentUserId == UserHandle.USER_SYSTEM
+        // Allow SYSTEM user and users with messaging support to block users
+        return (currentUserId == UserHandle.USER_SYSTEM
                 || isMainUserOrManagedProfile(currentUserId));
-        }
     }
 
     private boolean isMainUserOrManagedProfile(int currentUserId) {
@@ -727,6 +725,10 @@ public class BlockedNumberProvider extends ContentProvider {
     }
 
     private boolean passesSystemPermissionCheck(String permission) {
+        if (getContext().checkCallingOrSelfPermission(TelecomManager.PERMISSION_TELECOM_UI_ACCESS)
+                == PackageManager.PERMISSION_GRANTED) {
+            return true;
+        }
         return getContext().checkCallingPermission(permission)
                 == PackageManager.PERMISSION_GRANTED;
     }
