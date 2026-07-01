@@ -656,8 +656,16 @@ public class BlockedNumberProvider extends ContentProvider {
                 return true;
             }
             final AppOpsManager appOps = getContext().getSystemService(AppOpsManager.class);
+            final int callingUid = Binder.getCallingUid();
+            // 1. Get caller's app identity (independent of profile)
+            final int appId = UserHandle.getAppId(callingUid);
+            // 2. Get the target profile we are protecting
+            final int providerUserId = getContext().getUserId();
+            // 3. Map the caller to the target profile
+            final int appUid = UserHandle.getUid(providerUserId, appId);
+            // 4. Check privilege in the target profile
             if (appOps.noteOp(AppOpsManager.OP_WRITE_SMS,
-                    Binder.getCallingUid(), callingPackage) == AppOpsManager.MODE_ALLOWED) {
+                    appUid, callingPackage) == AppOpsManager.MODE_ALLOWED) {
                 return true;
             }
 

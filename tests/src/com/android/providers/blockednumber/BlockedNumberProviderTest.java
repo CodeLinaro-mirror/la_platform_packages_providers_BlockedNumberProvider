@@ -18,6 +18,9 @@ package com.android.providers.blockednumber;
 import static android.os.UserHandle.MIN_SECONDARY_USER_ID;
 import static android.os.UserHandle.USER_SYSTEM;
 
+import android.os.Binder;
+import android.os.UserHandle;
+
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -796,6 +799,49 @@ public class BlockedNumberProviderTest extends AndroidTestCase {
         doReturn(mainUserId).when(mMockContext).getUserId();
         doReturn(true).when(mMockUserManager).isMainUser();
         assertTrue(BlockedNumberContract.canCurrentUserBlockNumbers(mMockContext));
+    }
+
+    public void testCheckForPrivilegedApplications_noteOpUserIsolation() {
+        doReturn(PackageManager.PERMISSION_DENIED)
+                .when(mMockContext).checkCallingPermission(anyString());
+
+        int callingUid = Binder.getCallingUid();
+        int appId = UserHandle.getAppId(callingUid);
+        int secondaryUserId = 10;
+        int appUid = UserHandle.getUid(secondaryUserId, appId);
+
+        // Mock provider to be in secondary user
+        doReturn(secondaryUserId).when(mMockContext).getUserId();
+
+        // 1. If noteOp is ALLOWED for appUid (provider's user), it should succeed.
+        when(mMockContext.mAppOpsManager.noteOp(
+                eq(AppOpsManager.OP_WRITE_SMS), eq(appUid), anyString()))
+                .thenReturn(AppOpsManager.MODE_ALLOWED);
+        when(mMockContext.mAppOpsManager.noteOp(
+                eq(AppOpsManager.OP_WRITE_SMS), eq(callingUid), anyString()))
+                .thenReturn(AppOpsManager.MODE_ERRORED);
+
+        mResolver.insert(
+                BlockedNumbers.CONTENT_URI, cv(BlockedNumbers.COLUMN_ORIGINAL_NUMBER, "123"));
+        assertIsBlocked(true, "123");
+
+        // Clean up for next check
+        mResolver.delete(BlockedNumbers.CONTENT_URI, null, null);
+
+        // 2. If noteOp is ALLOWED only for callingUid (caller's user), it should fail.
+        when(mMockContext.mAppOpsManager.noteOp(
+                eq(AppOpsManager.OP_WRITE_SMS), eq(appUid), anyString()))
+                .thenReturn(AppOpsManager.MODE_ERRORED);
+        when(mMockContext.mAppOpsManager.noteOp(
+                eq(AppOpsManager.OP_WRITE_SMS), eq(callingUid), anyString()))
+                .thenReturn(AppOpsManager.MODE_ALLOWED);
+
+        try {
+            mResolver.insert(
+                    BlockedNumbers.CONTENT_URI, cv(BlockedNumbers.COLUMN_ORIGINAL_NUMBER, "123"));
+            fail("SecurityException expected");
+        } catch (SecurityException expected) {
+        }
     }
 
     private void assertIsBlocked(boolean expected, String phoneNumber) {
