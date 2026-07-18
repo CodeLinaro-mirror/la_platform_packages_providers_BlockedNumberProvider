@@ -24,9 +24,12 @@ import android.os.UserHandle;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import org.mockito.stubbing.Answer;
+import org.mockito.invocation.InvocationOnMock;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
@@ -58,6 +61,9 @@ import android.test.MoreAsserts;
 import android.text.TextUtils;
 
 import androidx.test.filters.MediumTest;
+import android.platform.test.flag.junit.SetFlagsRule;
+import org.junit.runners.model.Statement;
+import org.junit.runner.Description;
 
 import junit.framework.Assert;
 
@@ -90,6 +96,14 @@ public class BlockedNumberProviderTest extends AndroidTestCase {
         when(mMockContext.mAppOpsManager.noteOp(
                 eq(AppOpsManager.OP_WRITE_SMS), anyInt(), anyString()))
                 .thenReturn(AppOpsManager.MODE_ERRORED);
+
+        doAnswer(new Answer<Integer>() {
+            @Override
+            public Integer answer(InvocationOnMock invocation) throws Throwable {
+                String permission = invocation.getArgument(0);
+                return mMockContext.checkCallingPermission(permission);
+            }
+        }).when(mMockContext).checkCallingOrSelfPermission(anyString());
     }
 
     @Override
@@ -812,6 +826,7 @@ public class BlockedNumberProviderTest extends AndroidTestCase {
 
         // Mock provider to be in secondary user
         doReturn(secondaryUserId).when(mMockContext).getUserId();
+        doReturn(true).when(mMockUserManager).isMainUser();
 
         // 1. If noteOp is ALLOWED for appUid (provider's user), it should succeed.
         when(mMockContext.mAppOpsManager.noteOp(
@@ -889,16 +904,23 @@ public class BlockedNumberProviderTest extends AndroidTestCase {
     }
 
     private void assertContents(int rowId, String originalNumber, String e164Number) {
+        assertContents(rowId, originalNumber, e164Number, BlockedNumbers.MATCH_TYPE_EXACT);
+    }
+
+    private void assertContents(
+            int rowId, String originalNumber, String e164Number, int matchType) {
         Uri uri = ContentUris.withAppendedId(BlockedNumbers.CONTENT_URI, rowId);
         try (Cursor c = mResolver.query(uri, null, null, null, null)) {
             assertEquals(1, c.getCount());
             c.moveToNext();
-            assertEquals(3, c.getColumnCount());
+            assertEquals(4, c.getColumnCount());
             assertEquals(rowId, c.getInt(c.getColumnIndex(BlockedNumbers.COLUMN_ID)));
             assertEquals(originalNumber,
                     c.getString(c.getColumnIndex(BlockedNumbers.COLUMN_ORIGINAL_NUMBER)));
             assertEquals(e164Number,
                     c.getString(c.getColumnIndex(BlockedNumbers.COLUMN_E164_NUMBER)));
+            assertEquals(matchType,
+                    c.getInt(c.getColumnIndex(BlockedNumbers.COLUMN_MATCH_TYPE)));
         }
     }
 
@@ -909,5 +931,65 @@ public class BlockedNumberProviderTest extends AndroidTestCase {
         } else {
             return systemEmergencyNumbers.split(",")[0];
         }
+    }
+
+    public void testPrefixBlocking_enabled() throws Throwable {
+        final SetFlagsRule setFlagsRule = new SetFlagsRule();
+        setFlagsRule.apply(new Statement() {
+            @Override
+            public void evaluate() throws Throwable {
+                setFlagsRule.enableFlags(android.provider.Flags.FLAG_PREFIX_PHONE_NUMBER_BLOCKING);
+                runPrefixBlockingTest_enabled();
+            }
+        }, Description.createTestDescription(
+                BlockedNumberProviderTest.class, "testPrefixBlocking_enabled")).evaluate();
+    }
+
+    private void runPrefixBlockingTest_enabled() {
+        ContentValues cv = cv(
+                BlockedNumbers.COLUMN_ORIGINAL_NUMBER, "0303",
+                BlockedNumbers.COLUMN_MATCH_TYPE, BlockedNumbers.MATCH_TYPE_PREFIX
+        );
+        Uri uri = insert(cv);
+        assertNotNull(uri);
+        int rowId = (int) ContentUris.parseId(uri);
+
+        assertContents(rowId, "0303", "", BlockedNumbers.MATCH_TYPE_PREFIX);
+
+        assertIsBlocked(true, "0303");
+        assertIsBlocked(true, "0303123456");
+        assertIsBlocked(false, "0304");
+        assertIsBlocked(false, "03");
+
+        mResolver.delete(uri, null, null);
+    }
+
+    public void testPrefixBlocking_disabled() throws Throwable {
+        final SetFlagsRule setFlagsRule = new SetFlagsRule();
+        setFlagsRule.apply(new Statement() {
+            @Override
+            public void evaluate() throws Throwable {
+                setFlagsRule.disableFlags(android.provider.Flags.FLAG_PREFIX_PHONE_NUMBER_BLOCKING);
+                runPrefixBlockingTest_disabled();
+            }
+        }, Description.createTestDescription(
+                BlockedNumberProviderTest.class, "testPrefixBlocking_disabled")).evaluate();
+    }
+
+    private void runPrefixBlockingTest_disabled() {
+        ContentValues cv = cv(
+                BlockedNumbers.COLUMN_ORIGINAL_NUMBER, "0303",
+                BlockedNumbers.COLUMN_MATCH_TYPE, BlockedNumbers.MATCH_TYPE_PREFIX
+        );
+        Uri uri = insert(cv);
+        assertNotNull(uri);
+        int rowId = (int) ContentUris.parseId(uri);
+
+        assertContents(rowId, "0303", "", BlockedNumbers.MATCH_TYPE_EXACT);
+
+        assertIsBlocked(true, "0303");
+        assertIsBlocked(false, "0303123456");
+
+        mResolver.delete(uri, null, null);
     }
 }
